@@ -1162,6 +1162,7 @@
         A map of how my listening connects, built from my Spotify streaming history. Artists that show up in
         the same listening sessions are linked, and the timeline and recap show how it changed over the years.
       </p>
+      <p id="thresholds" hidden></p>
       <!-- <p>Not affiliated with or endorsed by Spotify. Songs play through Spotify’s embedded player.</p> -->
       <p>© 2026 Eyob Ghiday</p>
       <ul class="links">
@@ -1230,6 +1231,7 @@
         USERS = users.filter((u) => DATA.has(u.id));
         if (!USERS.length) throw new Error("no data");
         buildTabs();
+        fillThresholds();
         const want = params.get("user");
         const fallback = USERS.length > 1 ? "mix" : USERS[0].id;
         return show(
@@ -1279,6 +1281,30 @@
         }
         box.hidden = false;
       }
+      // Each listener's map only includes artists above their own play threshold (params.min_plays in
+      // their network.json), and thresholds can differ, so say so in About.
+      const minPlays = (id) => {
+        const d = DATA.get(id);
+        return d && d.params && d.params.min_plays;
+      };
+      function fillThresholds() {
+        const el = document.getElementById("thresholds");
+        const known = USERS.filter((u) => minPlays(u.id));
+        if (!known.length) return;
+        const groups = new Map();
+        known.forEach((u) => {
+          const m = minPlays(u.id);
+          if (!groups.has(m)) groups.set(m, []);
+          groups.get(m).push(u.id);
+        });
+        const parts = [...groups].sort((a, b) => b[0] - a[0]).map(([m, ids]) => `${m}+ plays for ${ids.join(", ")}`);
+        el.textContent =
+          groups.size === 1
+            ? `Each map includes artists with ${[...groups.keys()][0]}+ plays.`
+            : `Each map only includes artists played at least a set number of times: ${parts.join("; ")}.`;
+        el.hidden = false;
+      }
+
       function show(id) {
         document.querySelectorAll("#tabs input").forEach((r) => {
           r.checked = r.value === id;
@@ -1979,10 +2005,16 @@
             ? nodes.filter((n) => n.tr > 0 && whoMap.get(n.id) === "shared").length
             : 0;
           const extra = mode.isMix ? `, ${sharedN} heard by more than one of you` : "";
+          const mins = [...new Set(mode.users.map(minPlays).filter(Boolean))];
+          const floor = !mins.length
+            ? ""
+            : mins.length === 1
+            ? ` (${mins[0]}+ plays)`
+            : " (play thresholds differ, see About)";
           document.getElementById("count").textContent =
             view === 0
-              ? `${nodes.length} artists, ${links.length} connections${mode.isMix ? "" : " from your sessions"}${extra}`
-              : `${active} artists played in ${yearOf()}, ${viewEdges.length} connections${extra}`;
+              ? `${nodes.length} artists${floor}, ${links.length} connections${mode.isMix ? "" : " from your sessions"}${extra}`
+              : `${active} artists played in ${yearOf()}${floor.replace("+ plays)", "+ plays overall)")}, ${viewEdges.length} connections${extra}`;
           document.getElementById("tlnote").hidden = !years.length;
           if (selected) renderPanel(selected);
           else if (selectedEdge) renderEdgePanel(selectedEdge);
