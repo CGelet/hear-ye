@@ -4,7 +4,7 @@ Run from the project root:
     python src/publish.py --user NAME [--user NAME2 ...]      (or --all)
 
 Reads   data/processed/<user>/network.json and recap.json     (your private working folder)
-Writes  docs/data/users.json
+Writes  docs/data/users.json  (merged: users published earlier are kept)
         docs/data/<user>/network.json and recap.json           (the only data GitHub Pages serves)
 
 Nothing else is ever copied: not the raw exports, not the cleaned play-by-play history. The exact day of
@@ -54,14 +54,18 @@ def main():
     else:
         raise SystemExit(f"Several users are ready ({', '.join(ready)}). Choose who to publish: --user NAME or --all")
 
-    if OUT.exists():
-        shutil.rmtree(OUT)  # only ever docs/data, which this script owns
-    OUT.mkdir(parents=True)
+    # Replace only the chosen users. Users already published from another machine (whose raw
+    # export is not here) stay on the site untouched.
+    OUT.mkdir(parents=True, exist_ok=True)
+    index = OUT / "users.json"
+    published = [u["id"] for u in json.loads(index.read_text())["users"]] if index.exists() else []
 
     warnings = []
     print("Publishing to docs/data/ :")
     for user in chosen:
         dest = OUT / user
+        if dest.exists():
+            shutil.rmtree(dest)  # only ever docs/data/<user>, which this script owns
         dest.mkdir()
         src = PROCESSED_ROOT / user
         for name in FILES:
@@ -77,12 +81,16 @@ def main():
             if re.search(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}", text) or re.search(r"\b\d{1,3}(\.\d{1,3}){3}\b", text):
                 warnings.append(f"{user}/{name} contains something that looks like a timestamp or IP address")
             print(f"  {user}/{name}: {len(text) / 1024:.0f} KB")
-    (OUT / "users.json").write_text(json.dumps({"users": [{"id": u} for u in chosen]}))
+    keep = [u for u in published if u not in chosen and (OUT / u / "network.json").exists()]
+    everyone = sorted(keep + chosen, key=str.lower)
+    index.write_text(json.dumps({"users": [{"id": u} for u in everyone]}))
+    if keep:
+        print(f"  kept as published: {', '.join(keep)}")
 
     net = json.loads((OUT / chosen[0] / "network.json").read_text())
     print(f"\nPublic: artist names, hours and plays per year, each artist's top songs, who listens alongside whom.")
-    print(f"Not public: raw exports, play-by-play history, IP addresses, exact timestamps"
-          + ("." if args.keep_details else ", busiest day, time zone."))
+    print("Not public: raw exports, play-by-play history, IP addresses, exact timestamps.")
+    print("Also public: each recap's time zone and busiest listening day (public_recap keeps them).")
     print(f"Years covered: {net['years'][0]}-{net['years'][-1]}.  Review docs/data/ before you commit it.")
     for w in warnings:
         print("WARNING:", w)
